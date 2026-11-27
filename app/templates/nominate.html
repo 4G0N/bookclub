@@ -1,0 +1,106 @@
+{% extends 'base.html' %}
+{% block title %}{{ 'Edit nomination' if editing else 'Nominate a book' }}{% endblock %}
+{% block content %}
+<h1>{{ 'Edit nomination' if editing else 'Nominate a book' }}</h1>
+
+{% if not show_form %}
+<form method="get" action="{{ url_for('views.nominate') }}" class="stack" role="search">
+  <label for="q">Book title (and author, if you like)</label>
+  <div class="row">
+    <input id="q" name="q" value="{{ q }}" required>
+    <button type="submit">Search Open Library</button>
+  </div>
+</form>
+
+{% if q %}
+  <section aria-labelledby="results-h">
+    <h2 id="results-h">Results for “{{ q }}”</h2>
+    {% if results is none %}
+      <p role="alert">Open Library isn't responding right now. You can still <a href="{{ url_for('views.nominate', manual=1, q=q) }}">enter the details yourself</a>.</p>
+    {% elif not results %}
+      <p role="status">No matches found.</p>
+    {% else %}
+      <ol class="results">
+      {% for r in results %}
+        <li class="card">
+          <p><strong>{{ r.title }}</strong>{% if r.author %} by {{ r.author }}{% endif %}</p>
+          <p class="hint">{% if r.first_published_year %}First published {{ r.first_published_year }}. {% endif %}
+             {% if r.page_count %}About {{ r.page_count }} pages (median across editions). {% endif %}
+             {% if r.goodreads_url %}Has a Goodreads link.{% endif %}</p>
+          <form method="get" action="{{ url_for('views.nominate') }}">
+            <input type="hidden" name="pick" value="1">
+            {% for f in ['title', 'author', 'first_published_year', 'page_count', 'goodreads_url'] %}
+              {% if r[f] is not none %}<input type="hidden" name="{{ f }}" value="{{ r[f] }}">{% endif %}
+            {% endfor %}
+            <button type="submit">Use this<span class="visually-hidden">: {{ r.title }}{% if r.author %} by {{ r.author }}{% endif %}</span></button>
+          </form>
+        </li>
+      {% endfor %}
+      </ol>
+    {% endif %}
+    <p>Not listed? <a href="{{ url_for('views.nominate', manual=1, q=q) }}">Enter the details manually</a>.</p>
+  </section>
+{% else %}
+  <p>Or <a href="{{ url_for('views.nominate', manual=1) }}">enter the details manually</a>.</p>
+{% endif %}
+
+{% else %}
+
+{% if errors %}
+<div class="error-summary" role="alert" tabindex="-1" id="error-summary">
+  <h2>Please fix {{ 'this problem' if errors|length == 1 else 'these problems' }}:</h2>
+  <ul>{% for f, msg in errors.items() %}<li><a href="#{{ f }}">{{ msg }}</a></li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% if repeats %}
+<div class="warning" role="alert" tabindex="-1" id="repeat-warning">
+  <h2>Possible repeat</h2>
+  <ul>
+  {% for r in repeats %}
+    {% if r.kind == 'previous' %}
+      <li>This looks like #{{ r.number }} <cite>{{ r.title }}</cite>, which we've already read.</li>
+    {% else %}
+      <li>This looks like <cite>{{ r.title }}</cite>, which is already nominated.</li>
+    {% endif %}
+  {% endfor %}
+  </ul>
+  <p>Nominate anyway? Press “{{ 'Save anyway' if editing else 'Nominate anyway' }}” below, or change the title.</p>
+</div>
+{% endif %}
+
+{% if from_ol %}<p role="status">Details were filled in from Open Library. Check them and edit anything that's wrong.</p>{% endif %}
+
+<form method="post" action="{{ action }}" class="stack nomination-form" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if repeats %}<input type="hidden" name="confirm_repeat" value="1">{% endif %}
+  {% macro field(name, label, hint=None, type='text', attrs='') %}
+    <div class="field">
+      <label for="{{ name }}">{{ label }}</label>
+      {% if hint %}<p class="hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
+      {% if errors[name] %}<p class="field-error" id="{{ name }}-error"><span class="flash-label">Error:</span> {{ errors[name] }}</p>{% endif %}
+      <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ values[name] if values[name] is not none else '' }}" {{ attrs|safe }}
+        {% if errors[name] %}aria-invalid="true"{% endif %}
+        {% if hint or errors[name] %}aria-describedby="{% if hint %}{{ name }}-hint{% endif %}{% if errors[name] %} {{ name }}-error{% endif %}"{% endif %}>
+    </div>
+  {% endmacro %}
+  {{ field('title', 'Title (required)', attrs='required maxlength="300"') }}
+  {{ field('author', 'Author', attrs='maxlength="200"') }}
+  {{ field('first_published_year', 'Year first published', attrs='inputmode="numeric"') }}
+  {{ field('page_count', 'Page count', hint='From Open Library, this is the median across all editions.', attrs='inputmode="numeric"') }}
+  {{ field('goodreads_url', 'Goodreads link', type='url', attrs='maxlength="500"') }}
+  {% if values.goodreads_url %}
+    <p><a href="{{ values.goodreads_url }}" target="_blank" rel="noopener noreferrer">Open this book on Goodreads (new tab)</a> to find its rating and number of reviews.</p>
+  {% else %}
+    <p class="hint">Tip: find the book on Goodreads and paste its link above; the page shows its rating and number of reviews.</p>
+  {% endif %}
+  {{ field('goodreads_rating', 'Goodreads rating (optional)', hint='For example 4.05', attrs='inputmode="decimal"') }}
+  {{ field('goodreads_review_count', 'Number of Goodreads ratings or reviews (optional)', attrs='inputmode="numeric"') }}
+  <div class="row">
+    <button type="submit">{% if repeats %}{{ 'Save anyway' if editing else 'Nominate anyway' }}{% else %}{{ 'Save changes' if editing else 'Nominate' }}{% endif %}</button>
+    <a href="{{ url_for('views.nominations_list') }}">Cancel</a>
+  </div>
+</form>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='focus-alert.js') }}" defer></script>{% endblock %}

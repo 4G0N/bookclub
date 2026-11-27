@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}Your profile{% endblock %}
+{% block content %}
+<h1>Your profile</h1>
+<form method="post" class="stack" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="name">Display name</label>
+  {% if error %}<p id="name-error" class="field-error" role="alert"><span class="flash-label">Error:</span> {{ error }}</p>{% endif %}
+  <input id="name" name="name" maxlength="80" value="{{ name }}" required autocomplete="name"
+         {% if error %}aria-invalid="true" aria-describedby="name-error"{% endif %}>
+  <button type="submit">Save</button>
+</form>
+{% endblock %}

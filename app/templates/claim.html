@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% block title %}Which of these is you?{% endblock %}
+{% block content %}
+<h1>Which of these is you?</h1>
+<p>We imported names from the old spreadsheet. If one of them is you, choose it to keep your nominations and ballot. Otherwise choose “I'm new.”</p>
+<form method="post" class="stack">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <fieldset>
+    <legend>Choose your name</legend>
+    {% for m in placeholders %}
+    <div class="radio"><input type="radio" id="m{{ m.id }}" name="member" value="{{ m.id }}" required>
+      <label for="m{{ m.id }}">{{ m.name }}</label></div>
+    {% endfor %}
+    <div class="radio"><input type="radio" id="m-new" name="member" value="new" required {% if not placeholders %}checked{% endif %}>
+      <label for="m-new">I'm new</label></div>
+    <div class="indent">
+      <label for="name">Your name (if you're new)</label>
+      <input id="name" name="name" maxlength="80" value="{{ discord_name }}" autocomplete="name">
+    </div>
+  </fieldset>
+  <button type="submit">Continue</button>
+</form>
+<p class="hint">Picked the wrong name by mistake? Ask an admin to fix it.</p>
+{% endblock %}

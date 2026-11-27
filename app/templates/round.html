@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% block title %}Round {{ rnd.number }} results{% endblock %}
+{% block content %}
+<h1>Round {{ rnd.number }} results</h1>
+<p>Counted {{ rnd.counted_at | localdt }} from {{ result.ballot_count }} ballot{{ '' if result.ballot_count == 1 else 's' }}.</p>
+{% if result.mode == 'no_nominations' %}
+  <p>There were no nominations, so there was no winner.</p>
+{% else %}
+  <p class="big">Winner: <strong>{{ titles[result.winner_id] }}</strong></p>
+  {% if result.mode == 'tie' %}
+    <p>There was a tie for first between {% for i in result.tied_ids %}<strong>{{ titles[i] }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}.
+       The winner was chosen with <code>random.Random({{ result.seed }}).choice(sorted([{{ result.tied_ids | join(', ') }}]))</code>.</p>
+  {% elif result.mode == 'zero_ballots' %}
+    <p>Nobody voted, so the winner was chosen at random with <code>random.Random({{ result.seed }})</code>.</p>
+  {% endif %}
+{% endif %}
+{% if result.pruned_ids %}
+  <p>Removed because they were on no ballot: {% for i in result.pruned_ids %}{{ titles[i] }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>
+{% endif %}
+
+{% if result.ranking %}
+<h2>Final ranking</h2>
+<div class="table-scroll" role="region" aria-labelledby="rank-caption" tabindex="0">
+<table>
+  <caption id="rank-caption">Ranked Pairs result. “=” means tied with the row above.</caption>
+  <thead><tr><th scope="col">Place</th><th scope="col">Code</th><th scope="col">Book</th><th scope="col">Wins</th><th scope="col">Losses</th><th scope="col">Unresolved</th></tr></thead>
+  <tbody>
+  {% for r in result.ranking %}
+  <tr><td>{{ '=' if r.tied else '' }}{{ r.place }}</td><td>{{ r.token }}</td><td>{{ r.title }}{% if r.author %} <span class="hint">by {{ r.author }}</span>{% endif %}</td>
+      <td>{{ r.wins }}</td><td>{{ r.losses }}</td><td>{{ r.unresolved }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+
+{% if ballots %}
+<h2>Ballots</h2>
+<ul class="ballot-list">
+  {% for b in ballots %}
+  <li><strong>{{ b.member_name }}:</strong>
+    {% for grp in b.groups %}{{ loop.index }}. {{ grp | join(' = ') }}{% if not loop.last %}; {% endif %}{% endfor %}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+{% if rnd.margins_text %}
+<h2>Charts</h2>
+<p>Codes are listed in the ranking table above.</p>
+<pre class="chart" tabindex="0" aria-label="Margins chart">{{ rnd.margins_text }}</pre>
+<pre class="chart" tabindex="0" aria-label="Outrankings chart">{{ rnd.outrankings_text }}</pre>
+<details><summary>rpvote input</summary><pre class="chart">{{ rnd.rpvote_text }}</pre></details>
+{% endif %}
+{% endblock %}

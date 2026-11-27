@@ -1,0 +1,42 @@
+{% extends 'base.html' %}
+{% block title %}Nominations{% endblock %}
+{% block content %}
+<h1>Nominations</h1>
+<p>Nominations are always open. A nomination stays on the list until it wins, is withdrawn, or appears on nobody's ballot at a count.</p>
+<p><a class="button" href="{{ url_for('views.nominate') }}">Nominate a book</a></p>
+{% if noms %}
+<div class="table-scroll" role="region" aria-labelledby="noms-caption" tabindex="0">
+<table>
+  <caption id="noms-caption">{{ noms|length }} current nomination{{ '' if noms|length == 1 else 's' }}</caption>
+  <thead><tr><th scope="col">Title</th><th scope="col">Author</th><th scope="col">Year</th><th scope="col">Pages</th>
+    <th scope="col">Goodreads</th><th scope="col">Nominated by</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+  <tbody>
+  {% for n in noms %}
+  <tr>
+    <td>{{ n.title }}</td>
+    <td>{{ n.author or '' }}</td>
+    <td>{{ n.first_published_year or '' }}</td>
+    <td>{{ n.page_count or '' }}</td>
+    <td>{% if n.goodreads_url %}<a href="{{ n.goodreads_url }}">{% if n.goodreads_rating is not none %}{{ '%.2f'|format(n.goodreads_rating) }}{% else %}Link{% endif %}<span class="visually-hidden"> on Goodreads for {{ n.title }}</span></a>{% elif n.goodreads_rating is not none %}{{ '%.2f'|format(n.goodreads_rating) }}{% endif %}
+      {% if n.goodreads_review_count is not none %}<span class="hint">({{ '{:,}'.format(n.goodreads_review_count) }} reviews)</span>{% endif %}</td>
+    <td>{{ n.nominator_name or '' }}</td>
+    <td class="actions">
+      {% if can_edit(n) %}
+      <a href="{{ url_for('views.nomination_edit', nid=n.id) }}">Edit<span class="visually-hidden"> {{ n.title }}</span></a>
+      <form method="post" action="{{ url_for('views.nomination_withdraw', nid=n.id) }}" class="inline confirm-form"
+            data-confirm="Withdraw “{{ n.title }}”? This removes it from the ballot.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="link-button danger">{{ 'Withdraw' if current_member and n.nominator_id == current_member.id else 'Remove' }}<span class="visually-hidden"> {{ n.title }}</span></button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}
+<p>No nominations yet.</p>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='confirm.js') }}" defer></script>{% endblock %}

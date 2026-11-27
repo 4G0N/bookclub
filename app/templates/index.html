@@ -1,0 +1,83 @@
+{% extends 'base.html' %}
+{% block title %}Home{% endblock %}
+{% block content %}
+<h1>{{ club_name }}</h1>
+
+{% if s.round %}
+<section aria-labelledby="countdown-h" class="card countdown-card">
+  {% if s.T %}
+    <h2 id="countdown-h">Get your votes in!</h2>
+    <p class="big">The countdown is running. The votes are counted <strong>{{ s.T | due }}</strong>.</p>
+    {% if s.countdown_by %}<p>{{ s.countdown_by }} started it on {{ s.countdown_at | localdt }}.</p>{% endif %}
+    <p><a class="button" href="{{ url_for('views.vote') }}">Vote now</a></p>
+  {% else %}
+    <h2 id="countdown-h">Time to pick the next book?</h2>
+    <p>Voting and nominating are always open. When it's time to choose the next book, start the countdown. It pings @everyone on Discord to nominate and vote, and the votes are counted when it ends.</p>
+    {% if logged_in %}
+    <form method="post" action="{{ url_for('views.countdown') }}" class="confirm-form stack"
+          data-confirm="Start the countdown? This pings @everyone on Discord.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label for="days">Count the votes in</label>
+      <select id="days" name="days">
+        {% for n, d in countdown_options %}<option value="{{ n }}"{% if n == default_days %} selected{% endif %}>{{ n }} day{{ '' if n == 1 else 's' }}: {{ d | due }}</option>{% endfor %}
+      </select>
+      <button type="submit" class="primary">Start the countdown</button>
+    </form>
+    {% else %}
+    <p><a href="{{ url_for('auth.login', next=request.path) }}">Log in with Discord</a> to start it.</p>
+    {% endif %}
+  {% endif %}
+</section>
+{% endif %}
+
+<section aria-labelledby="current-h" class="card">
+  <h2 id="current-h">Current book</h2>
+  {% if s.current_book_title %}
+    <p class="big"><strong>{{ s.current_book_title }}</strong>
+      {% if s.current_book and s.current_book.author %} by {{ s.current_book.author }}{% endif %}</p>
+    {% if s.current_book %}
+      {% if s.current_book.nominator_name %}<p>Nominated by {{ s.current_book.nominator_name }}.</p>{% endif %}
+      <h3>Reading assignment</h3>
+      {% if s.current_book.reading_assignment %}
+        <p class="assignment">{{ s.current_book.reading_assignment }}</p>
+        {% if facilitator %}<p>Led by {{ facilitator }}.</p>{% endif %}
+      {% else %}
+        <p>Not entered yet.</p>
+      {% endif %}
+      {% if can_edit_assignment %}
+      <form method="post" action="{{ url_for('views.reading_assignment') }}" class="stack">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="reading_assignment">How much should we read for the next meeting?</label>
+        <input id="reading_assignment" name="reading_assignment" maxlength="1000"
+               value="{{ s.current_book.reading_assignment or '' }}" placeholder="e.g. Chapters 1–5 (to page 80)">
+        <label for="facilitator_id">Who's leading that meeting?</label>
+        <select id="facilitator_id" name="facilitator_id">
+          {% for m in members %}<option value="{{ m.id }}"{% if m.id == facilitator_id %} selected{% endif %}>{{ m.name }}</option>{% endfor %}
+        </select>
+        {% if not s.T %}
+        <div class="checkbox"><input type="checkbox" id="last_section" name="last_section" value="yes">
+          <label for="last_section">This is the last section of the book. Also start the countdown, so the votes are counted at that meeting ({{ assignment_meeting | due }}). This pings @everyone on Discord.</label></div>
+        {% endif %}
+        <button type="submit">Save reading assignment</button>
+        <p>Saving posts the assignment in #planning on Discord. The day before the meeting, #planning gets a reminder that tags whoever is leading it.</p>
+      </form>
+      {% endif %}
+    {% endif %}
+  {% else %}
+    <p>Not set yet.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="sched-h" class="card">
+  <h2 id="sched-h">Schedule</h2>
+  <ul>
+    <li>Next meeting: <strong>{{ s.next_meeting | longdate }}</strong></li>
+    <li><strong>Voting is open</strong>{% if s.T %}; the votes are counted {{ s.T | due }}{% endif %}. <a href="{{ url_for('views.vote') }}">Vote now</a>.</li>
+    <li>{{ n_noms }} current nomination{{ '' if n_noms == 1 else 's' }}. <a href="{{ url_for('views.nominate') }}">Nominate a book</a> any time.</li>
+    {% if leader %}<li>Leading right now: <strong>{{ leader | join(', ') }}</strong>{% if leader|length > 1 %} (tied){% endif %}. <a href="{{ url_for('views.vote') }}#standings-h">Full standings</a></li>{% endif %}
+  </ul>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
+{% endblock %}

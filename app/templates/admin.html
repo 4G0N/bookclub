@@ -1,0 +1,161 @@
+{% extends 'base.html' %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+<h1>Admin</h1>
+<p><a href="{{ url_for('views.setup_check') }}">Setup check</a>: see whether the installation is configured correctly.</p>
+<nav aria-label="Admin sections" class="toc">
+  <ul>
+    <li><a href="#cal-h">Calendar</a></li><li><a href="#steps-h">Scheduled posts</a></li>
+    <li><a href="#count-h">Count</a></li><li><a href="#hook-h">Webhook</a></li>
+    <li><a href="#noms-h">Nominations</a></li><li><a href="#ballots-h">Ballots</a></li><li><a href="#members-h">Members</a></li>
+  </ul>
+</nav>
+
+<section aria-labelledby="cal-h" class="card">
+  <h2 id="cal-h">Meeting calendar</h2>
+  <p>Round {{ s.round.number if s.round else '–' }}.
+    {% if s.T %}{{ s.countdown_by or 'Someone' }} started the countdown on {{ s.countdown_at | localdt }}. The count (T): <strong>{{ s.T | due }}</strong>.
+    {% else %}Nobody has started the countdown on the home page, so no count is scheduled.{% endif %}</p>
+  <div class="table-scroll" role="region" aria-labelledby="cal-caption" tabindex="0">
+  <table>
+    <caption id="cal-caption">Next 8 meeting dates on the two-week grid</caption>
+    <thead><tr><th scope="col">Date</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+    <tbody>
+    {% for d in calendar %}
+      <tr {% if d.skipped %}class="skipped"{% endif %}>
+        <th scope="row">{{ d.date | longdate }}</th>
+        <td>{% if d.skipped %}Skipped{% else %}Meeting{% endif %}{% if d.is_t %}. <strong>T: vote count</strong>{% endif %}</td>
+        <td><form method="post" action="{{ url_for('admin.skip') }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="date" value="{{ d.date.isoformat() }}">
+          <input type="hidden" name="action" value="{{ 'unskip' if d.skipped else 'skip' }}">
+          <button type="submit" class="small">{{ 'Unskip' if d.skipped else 'Skip' }}<span class="visually-hidden"> {{ d.date | longdate }}</span></button>
+        </form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if s.round and s.round.countdown_at %}
+    <form method="post" action="{{ url_for('admin.countdown_undo') }}" class="confirm-form"
+          data-confirm="Cancel the countdown? Ballots are kept, and if anything was posted a 'never mind' message goes out.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <p><button type="submit">Cancel the countdown</button></p>
+    </form>
+  {% endif %}
+</section>
+
+<section aria-labelledby="steps-h" class="card">
+  <h2 id="steps-h">Scheduled posts</h2>
+  {% if steps %}
+  <div class="table-scroll" role="region" aria-labelledby="steps-caption" tabindex="0">
+  <table>
+    <caption id="steps-caption">Each step runs at the scheduled time (the cron job checks every 15 minutes)</caption>
+    <thead><tr><th scope="col">Step</th><th scope="col">Round</th><th scope="col">Scheduled</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
+    <tbody>
+    {% for st in steps %}
+      <tr><th scope="row"><code>{{ st.step }}</code></th><td>{{ st.round_number }}</td><td>{{ st.due | localdt }}</td>
+        <td><span class="status status-{{ st.status.split(' ')[0] }}">{{ st.status }}</span></td>
+        <td>{% if st.row %}{% if st.row.sent_at %}Sent {{ st.row.sent_at | localdt }}. {% endif %}{% if st.row.error %}<span class="field-error">Error: {{ st.row.error }}</span>{% endif %}
+          {% if st.row.message %}<details><summary>Message</summary><pre class="wrap-pre">{{ st.row.message }}</pre></details>{% endif %}{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}<p>Nothing scheduled.</p>{% endif %}
+  <form method="post" action="{{ url_for('admin.run_cron') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit">Run scheduled tasks now</button> <span class="hint">Does what the cron job does. It won't post anything twice.</span>
+  </form>
+</section>
+
+<section aria-labelledby="count-h" class="card">
+  <h2 id="count-h">Count</h2>
+  <form method="post" action="{{ url_for('admin.count_now') }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="checkbox"><input type="checkbox" id="confirm-count" name="confirm" value="yes" required>
+      <label for="confirm-count">Yes, count round {{ s.round.number if s.round else '' }} now. The result is posted to Discord with @everyone.</label></div>
+    <button type="submit" class="danger-button">Count now</button>
+  </form>
+  {% if last_counted %}
+  <form method="post" action="{{ url_for('admin.undo_count') }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="checkbox"><input type="checkbox" id="confirm-undo" name="confirm" value="yes" required>
+      <label for="confirm-undo">Yes, undo the count of round {{ last_counted.number }}: reopen it, restore the winner and pruned nominations, and remove the new previous-books entry. Only works before anyone votes in the new round. Nothing is posted to Discord.</label></div>
+    <button type="submit">Undo last count</button>
+  </form>
+  {% endif %}
+</section>
+
+<section aria-labelledby="hook-h" class="card">
+  <h2 id="hook-h">Webhook</h2>
+  <p>{% if webhook_configured %}Configured: <code>{{ webhook_redacted }}</code>{% else %}<strong>Not configured.</strong> Set DISCORD_WEBHOOK_URL.{% endif %}</p>
+  <form method="post" action="{{ url_for('admin.test_webhook') }}" class="stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label for="content">Message</label>
+    <textarea id="content" name="content" rows="3" maxlength="2000">{{ test_message }}</textarea>
+    <div class="checkbox"><input type="checkbox" id="everyone" name="everyone" value="yes">
+      <label for="everyone">Ping @everyone (to check that pings work)</label></div>
+    <button type="submit">Send message to #announcements</button>
+  </form>
+</section>
+
+<section aria-labelledby="noms-h" class="card">
+  <h2 id="noms-h">Nominations</h2>
+  <p>Edit or remove nominations from the <a href="{{ url_for('views.nominations_list') }}">nominations page</a> (as an admin you can edit any of them).</p>
+  <ul>{% for n in noms %}<li>{{ n.title }} <span class="hint">({{ n.nominator_name or 'unknown' }})</span></li>{% endfor %}</ul>
+</section>
+
+<section aria-labelledby="ballots-h" class="card">
+  <h2 id="ballots-h">Ballots this round</h2>
+  {% if ballots %}
+  <ul>
+  {% for b in ballots %}
+    <li>{{ b.member_name }}: <a href="{{ url_for('views.vote', member=b.member_id) }}">edit<span class="visually-hidden"> {{ b.member_name }}'s ballot</span></a>
+      <form method="post" action="{{ url_for('admin.ballot_delete', bid=b.id) }}" class="inline confirm-form" data-confirm="Delete {{ b.member_name }}'s ballot?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="link-button danger">delete<span class="visually-hidden"> {{ b.member_name }}'s ballot</span></button>
+      </form></li>
+  {% endfor %}
+  </ul>
+  {% else %}<p>No ballots yet.</p>{% endif %}
+  <p class="hint">To enter a ballot for someone without one, open <code>/vote?member=ID</code> (IDs are in the members table below).</p>
+</section>
+
+<section aria-labelledby="members-h" class="card">
+  <h2 id="members-h">Members and claims</h2>
+  <div class="table-scroll" role="region" aria-labelledby="members-caption" tabindex="0">
+  <table>
+    <caption id="members-caption">Placeholders have no Discord ID until someone claims them</caption>
+    <thead><tr><th scope="col">ID</th><th scope="col">Name</th><th scope="col">Discord</th><th scope="col">Actions</th></tr></thead>
+    <tbody>
+    {% for m in members %}
+    <tr><td>{{ m.id }}</td><th scope="row">{{ m.name }}</th>
+      <td>{% if m.discord_id %}{{ m.discord_username or '' }} <code>{{ m.discord_id }}</code>{% else %}Unclaimed{% endif %}</td>
+      <td class="actions">
+        {% if m.discord_id %}
+        <form method="post" action="{{ url_for('admin.member_unlink', mid=m.id) }}" class="inline confirm-form" data-confirm="Unlink {{ m.name }} from their Discord account?">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="small">Unlink<span class="visually-hidden"> {{ m.name }}</span></button>
+        </form>
+        {% endif %}
+        <form method="post" action="{{ url_for('admin.member_assign', mid=m.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label for="d{{ m.id }}" class="visually-hidden">Discord user ID for {{ m.name }}</label>
+          <input id="d{{ m.id }}" name="discord_id" inputmode="numeric" size="20" placeholder="Discord user ID">
+          <button type="submit" class="small">Assign<span class="visually-hidden"> Discord ID to {{ m.name }}</span></button>
+        </form>
+        <form method="post" action="{{ url_for('admin.member_rename', mid=m.id) }}" class="inline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label for="n{{ m.id }}" class="visually-hidden">New name for {{ m.name }}</label>
+          <input id="n{{ m.id }}" name="name" size="14" value="{{ m.name }}" maxlength="80">
+          <button type="submit" class="small">Rename<span class="visually-hidden"> {{ m.name }}</span></button>
+        </form>
+      </td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='confirm.js') }}" defer></script>{% endblock %}

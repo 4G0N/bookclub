@@ -1,0 +1,136 @@
+{% extends 'base.html' %}
+{% block title %}Vote{% endblock %}
+{% macro book_link(n) -%}
+  {%- if n.goodreads_url -%}
+    <a href="{{ n.goodreads_url }}" target="_blank" rel="noopener noreferrer">{{ n.title }}<span class="visually-hidden"> on Goodreads (opens in new tab)</span></a>
+  {%- else -%}{{ n.title }}{%- endif -%}
+{%- endmacro %}
+{% block content %}
+<h1>Vote{% if s.round %}: round {{ s.round.number }}{% endif %}</h1>
+
+<p class="status-open"><strong>Voting is open.</strong>
+  {% if s.T %}The votes are counted {{ s.T | due }}.{% else %}The votes are counted when the countdown on the <a href="{{ url_for('views.index') }}">home page</a> ends.{% endif %}</p>
+
+{% if error %}
+<div class="error-summary" role="alert" tabindex="-1" id="error-summary">
+  <h2>Your ballot was not saved</h2>
+  <p>{{ error }}</p>
+</div>
+{% endif %}
+
+{% if target and can_vote %}
+<section aria-labelledby="ballot-h" class="card">
+  <h2 id="ballot-h">{% if editing_other %}{{ target.name }}'s ballot (editing as admin){% else %}Your ballot{% endif %}</h2>
+  {% if has_ties %}
+  <p class="warning-inline" role="note"><strong>Heads up:</strong> this ballot came from the old spreadsheet and has books ranked as ties. This page can't show ties, so they're listed in an arbitrary order. If you save, the order shown becomes your real ranking.</p>
+  {% endif %}
+  <p id="ballot-help">Put the books in your order of preference, best first. Use the <strong>Up</strong>, <strong>Down</strong>, <strong>Rank</strong> and <strong>Unrank</strong> buttons or drag and drop. Books you leave unranked count as tied for last. Remember to press <strong>Save ballot</strong>.</p>
+  <noscript><p class="warning-inline">The ranking buttons need JavaScript. Without it you can only re-save or delete your current ballot.</p></noscript>
+
+  <form method="post" action="{{ url_for('views.vote_post') }}" id="ballot-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if editing_other %}<input type="hidden" name="member" value="{{ target.id }}">{% endif %}
+    <div class="row ballot-tools">
+      <button type="button" id="copy-last" hidden {% if copy_ids is none %}disabled{% endif %}>Copy my last ballot</button>
+      {% if copy_ids is none %}<span class="hint" id="copy-none" hidden>(You didn't vote last round.)</span>{% endif %}
+    </div>
+    <div class="ballot-columns">
+      <div>
+        <h3 id="ranked-h">Ranked</h3>
+        <ol id="ranked" class="rank-list" aria-labelledby="ranked-h" aria-describedby="ballot-help">
+          {% for nid in ranked %}{% set n = nom_by_id[nid] %}
+          <li data-id="{{ n.id }}"><input type="hidden" name="ranked" value="{{ n.id }}">{{ n.title }}</li>
+          {% endfor %}
+        </ol>
+        <p id="ranked-empty" class="hint" {% if ranked %}hidden{% endif %}>Nothing ranked yet.</p>
+      </div>
+      <div>
+        <h3 id="unranked-h">Unranked <span class="hint">(tied for last)</span></h3>
+        <ul id="unranked" class="rank-list" aria-labelledby="unranked-h">
+          {% for nid in unranked %}{% set n = nom_by_id[nid] %}
+          <li data-id="{{ n.id }}">{{ n.title }}</li>
+          {% endfor %}
+        </ul>
+        <p id="unranked-empty" class="hint" {% if unranked %}hidden{% endif %}>Every book is ranked.</p>
+      </div>
+    </div>
+    <div id="live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+    <div class="row">
+      <button type="submit" class="primary">Save ballot</button>
+    </div>
+  </form>
+  {% if my %}
+  <form method="post" action="{{ url_for('views.vote_delete') }}" class="confirm-form" data-confirm="Delete this ballot?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if editing_other %}<input type="hidden" name="member" value="{{ target.id }}">{% endif %}
+    <p>Last saved {{ my.updated_at | localdt }}. <button type="submit" class="link-button danger">Delete this ballot</button></p>
+  </form>
+  {% else %}
+  <p class="hint">You haven't saved a ballot this round.</p>
+  {% endif %}
+  <script type="application/json" id="ballot-data">{{ {
+    'noms': noms_json,
+    'copy': copy_ids,
+    'newIds': new_ids,
+    'csrf': csrf_token(),
+    'goodreadsEndpoint': url_for('views.nomination_goodreads', nid=999999999),
+  } | tojson }}</script>
+</section>
+{% elif not logged_in %}
+  <p><a href="{{ url_for('auth.login', next=request.path) }}">Log in with Discord</a> to vote.</p>
+{% endif %}
+
+<section aria-labelledby="standings-h" class="card">
+  <h2 id="standings-h">Who's winning right now?</h2>
+  {% if not res %}
+    <p>There are no nominations.</p>
+  {% elif not res.ballot_count %}
+    <p>No ballots yet.</p>
+  {% else %}
+    {% set leaders = res.winner_ids %}
+    <p class="big">{% if leaders|length == 1 %}Leading: <strong>{{ nom_by_id[leaders[0]].title }}</strong>
+      {% else %}Tied for first: {% for i in leaders %}<strong>{{ nom_by_id[i].title }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}
+      <span class="hint">(if it stays tied, the winner is picked at random)</span>{% endif %}</p>
+    <div class="table-scroll" role="region" aria-labelledby="standings-caption" tabindex="0">
+    <table>
+      <caption id="standings-caption">Current Ranked Pairs standings from {{ res.ballot_count }} ballot{{ '' if res.ballot_count == 1 else 's' }}. “=” means tied with the row above.</caption>
+      <thead><tr><th scope="col">Place</th><th scope="col">Book</th><th scope="col">Wins</th><th scope="col">Losses</th><th scope="col">Unresolved</th></tr></thead>
+      <tbody>
+      {% for r in res.ranking %}
+        <tr><td>{{ '=' if r.tied else '' }}{{ r.place }}</td><td>{{ book_link(nom_by_id[r.nomination_id]) }}</td>
+            <td>{{ r.wins }}</td><td>{{ r.losses }}</td><td>{{ r.unresolved }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  {% endif %}
+</section>
+
+<section aria-labelledby="ballots-h" class="card">
+  <h2 id="ballots-h">Everyone's ballots</h2>
+  {% if public %}
+  <div class="table-scroll" role="region" aria-labelledby="ballots-caption" tabindex="0">
+  <table>
+    <caption id="ballots-caption">Ballots are public. “=” marks books ranked as tied.</caption>
+    <thead><tr><th scope="col">Member</th><th scope="col">Ranking (best first)</th><th scope="col">Updated</th>{% if is_admin %}<th scope="col">Admin</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for b in public %}
+      <tr><th scope="row">{{ b.member_name }}</th>
+        <td><ol class="compact">{% for grp in b.groups %}<li>{% for n in grp %}{{ book_link(n) }}{% if not loop.last %} = {% endif %}{% endfor %}</li>{% endfor %}</ol></td>
+        <td>{{ b.updated_at | localdt }}</td>
+        {% if is_admin %}<td><a href="{{ url_for('views.vote', member=b.member_id) }}">Edit<span class="visually-hidden"> {{ b.member_name }}'s ballot</span></a></td>{% endif %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p>No ballots yet this round.</p>
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='confirm.js') }}" defer></script>
+<script src="{{ url_for('static', filename='focus-alert.js') }}" defer></script>
+<script src="{{ url_for('static', filename='ballot.js') }}" defer></script>
+{% endblock %}

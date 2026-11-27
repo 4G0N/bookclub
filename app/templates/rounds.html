@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Results{% endblock %}
+{% block content %}
+<h1>Round results</h1>
+{% if rounds %}
+<ul>
+  {% for r in rounds %}
+  <li><a href="{{ url_for('views.round_detail', number=r.number) }}">Round {{ r.number }}</a>,
+      counted {{ r.count_t_date | longdate }}: {{ r.winner_title or 'no winner' }}</li>
+  {% endfor %}
+</ul>
+{% else %}
+<p>No rounds have been counted on this site yet.</p>
+{% endif %}
+{% endblock %}

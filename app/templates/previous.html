@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}Previous books{% endblock %}
+{% block content %}
+<h1>Previous books</h1>
+<div class="table-scroll" role="region" aria-labelledby="prev-caption" tabindex="0">
+<table>
+  <caption id="prev-caption">Every book the club has read, newest first</caption>
+  <thead><tr><th scope="col">#</th><th scope="col">Title</th><th scope="col">Author</th><th scope="col">Nominated by</th><th scope="col">Won</th></tr></thead>
+  <tbody>
+  {% for b in books %}
+  <tr>
+    <td>{{ b.number }}</td>
+    <td>{% if b.goodreads_url %}<a href="{{ b.goodreads_url }}">{{ b.title }}</a>{% else %}{{ b.title }}{% endif %}
+      {% if b.round_id %} <a href="{{ url_for('views.rounds_list') }}" class="hint">(results)</a>{% endif %}</td>
+    <td>{{ b.author or '' }}</td>
+    <td>{{ b.nominator_name or '' }}</td>
+    <td>{{ b.won_on | longdate if b.won_on else '' }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

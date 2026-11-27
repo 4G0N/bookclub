@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block title %}Setup check{% endblock %}
+{% block content %}
+<h1>Setup check</h1>
+{% if n_fail %}
+  <p class="flash flash-error" role="alert"><span class="flash-label">{{ n_fail }} problem{{ '' if n_fail == 1 else 's' }} found.</span>
+    Fix them in order from the top: later checks often depend on earlier ones. After changing <code>.env</code>, click <strong>Restart</strong> in Setup Python App, then reload this page.</p>
+{% else %}
+  <p class="flash flash-success" role="status"><span class="flash-label">No problems found.</span>
+    {% if n_warn %}{{ n_warn }} warning{{ '' if n_warn == 1 else 's' }} below are worth a look.{% endif %}
+    Items marked “Not done yet” belong to later README steps.</p>
+{% endif %}
+<p class="hint">This page checks settings and makes read-only calls to Discord (it never posts anything). Secret values are never shown.
+  {% if not admin_claimed %}Anyone can open it until an admin logs in; after that it's admin-only.{% endif %}</p>
+
+{% for step, checks in groups %}
+<section aria-labelledby="g{{ loop.index }}" class="card">
+  <h2 id="g{{ loop.index }}">{{ step }}</h2>
+  <ul class="checks">
+  {% for c in checks %}
+    <li class="check check-{{ c.status }}">
+      <span class="check-status">{{ {'ok': '✓', 'fail': '✗', 'warn': '!', 'todo': '…', 'info': 'i'}[c.status] }} {{ c.label }}</span>
+      <strong>{{ c.name }}:</strong> {{ c.message }}
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endblock %}
