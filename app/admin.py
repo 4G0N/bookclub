@@ -1,11 +1,12 @@
 """Admin page and actions."""
 from datetime import date
 
-from flask import Blueprint, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from . import counting, cron, db, messages, schedule, voting, webhook
 from .auth import admin_required, cfg, get_db
-from .views import club_state
+from .setup_check import record
+from .views import NAME_ERROR, club_state, valid_name
 
 bp = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -24,8 +25,7 @@ def index():
                            (c.club_id,)).fetchall()
     ballots = voting.round_ballots(conn, state['round']['id']) if state['round'] else []
     noms = voting.active_nominations(conn, c.club_id)
-    last_counted = conn.execute("SELECT number FROM rounds WHERE club_id = ? AND status = 'counted' "
-                                "ORDER BY number DESC LIMIT 1", (c.club_id,)).fetchone()
+    last_counted = schedule.last_counted_round(conn, c.club_id)
     return render_template('admin.html', s=state, calendar=calendar, steps=steps, members=members,
                            ballots=ballots, noms=noms, last_counted=last_counted,
                            webhook_configured=bool(c.discord_webhook_url),
@@ -117,7 +117,6 @@ def test_webhook():
     except webhook.WebhookError as e:
         return back(f'Webhook failed: {e}', 'error')
     if everyone:
-        from .setup_check import record
         record(get_db(), 'last_everyone_test')
     return back('Message sent. Check #announcements.')
 
@@ -171,8 +170,8 @@ def member_assign(mid):
 @admin_required
 def member_rename(mid):
     name = (request.form.get('name') or '').strip()
-    if not name or len(name) > 80:
-        return back('Enter a name (up to 80 characters).', 'error')
+    if not valid_name(name):
+        return back(NAME_ERROR, 'error')
     conn = get_db()
     with db.transaction(conn):
         conn.execute('UPDATE members SET name = ? WHERE id = ? AND club_id = ?',

@@ -2,7 +2,7 @@
 import json
 import random
 import secrets
-from datetime import timedelta, timezone
+from datetime import timedelta
 
 from . import db, messages, schedule, voting, webhook
 from .messages import escape_md, mention
@@ -26,19 +26,16 @@ def current_book(conn, club_id):
     return (club['current_book_title'] if club else None) or None, None
 
 
-def facilitator(conn, book):
-    """(discord_id, name) of whoever leads the next meeting on `book`: the
-    facilitator picked with the reading assignment, else the nominator."""
-    member_id = book['facilitator_id'] or book['nominator_id']
+def facilitator(conn, book, member_id=None):
+    """(discord_id, name) of whoever leads the next meeting on `book`: member_id
+    if given, else the facilitator picked with the reading assignment, else the
+    nominator."""
+    member_id = member_id or book['facilitator_id'] or book['nominator_id']
     m = conn.execute('SELECT discord_id, name FROM members WHERE id = ?',
                      (member_id,)).fetchone() if member_id else None
     if m is not None:
         return m['discord_id'], m['name']
     return None, book['nominator_name']
-
-
-def _now_iso(now):
-    return now.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def perform_count(conn, cfg, now, *, t_date=None, covered=(), seed=None):
@@ -95,7 +92,7 @@ def perform_count(conn, cfg, now, *, t_date=None, covered=(), seed=None):
             on_a_ballot = {nid for b in ballots for g in b for nid in g}
             result['pruned_ids'] = [nid for nid in ids
                                     if nid not in on_a_ballot and nid != result['winner_id']]
-        now_iso = _now_iso(now)
+        now_iso = schedule.iso_utc(now)
         for nid in result['pruned_ids']:
             conn.execute("UPDATE nominations SET status = 'pruned', removed_at = ?, "
                          "removed_round_id = ? WHERE id = ?", (now_iso, rnd['id'], nid))
@@ -197,7 +194,7 @@ def flush_pending(conn, cfg):
             continue
         with db.transaction(conn):
             conn.execute("UPDATE step_log SET status = 'sent', sent_at = ?, error = NULL "
-                         "WHERE id = ?", (_now_iso(schedule.utcnow()), row['id']))
+                         "WHERE id = ?", (schedule.iso_utc(schedule.utcnow()), row['id']))
         posted += 1
     return posted
 
@@ -216,8 +213,7 @@ def undo_last_count(conn, cfg):
     """
     club_id = cfg.club_id
     with db.transaction(conn):
-        last = conn.execute("SELECT * FROM rounds WHERE club_id = ? AND status = 'counted' "
-                            "ORDER BY number DESC LIMIT 1", (club_id,)).fetchone()
+        last = schedule.last_counted_round(conn, club_id)
         if last is None:
             raise UndoError('No round has been counted yet.')
         new = conn.execute('SELECT * FROM rounds WHERE club_id = ? AND number = ?',

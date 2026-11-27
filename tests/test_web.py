@@ -323,7 +323,6 @@ def test_reading_assignment_permissions(client, conn, hook, clock):
     add_nomination(conn, 'Alpha', ann)
     add_round(conn, 1)
     from app import counting
-    from app.config import Config
     counting.perform_count(conn, client.application.extensions['bookclub'], utc(2026, 10, 2, 14))
     # Logged out: no form, and posting is rejected.
     assert "Who's leading that meeting?" not in client.get('/').get_data(as_text=True)

@@ -1,10 +1,12 @@
 """Public pages and member actions."""
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
-from flask import Blueprint, abort, flash, g, jsonify, redirect, render_template, request, url_for
+from flask import (Blueprint, abort, flash, g, jsonify, redirect, render_template, request,
+                   session, url_for)
 
 from . import counting, cron, db, messages, nominations, openlibrary, schedule, voting, webhook
+from . import setup_check as sc
 from .auth import cfg, get_db, member_required
 
 bp = Blueprint('views', __name__)
@@ -15,8 +17,7 @@ def init_filters(app):
     def localdt(value):
         if not value:
             return ''
-        dt = value if isinstance(value, datetime) else datetime.fromisoformat(
-            str(value).replace('Z', '+00:00'))
+        dt = value if isinstance(value, datetime) else schedule.parse_utc(str(value))
         dt = dt.astimezone(cfg().timezone)
         hour = dt.hour % 12 or 12
         return f"{dt:%a %b} {dt.day}, {dt.year}, {hour}:{dt.minute:02d} {'AM' if dt.hour < 12 else 'PM'} {dt.tzname()}"
@@ -25,7 +26,6 @@ def init_filters(app):
     def longdate(value):
         if not value:
             return ''
-        from datetime import date
         d = value if not isinstance(value, str) else date.fromisoformat(value)
         return f'{schedule.fmt_date(d)}, {d.year}'
 
@@ -53,6 +53,13 @@ def club_state(conn):
     }
 
 
+NAME_ERROR = 'Enter a name (up to 80 characters).'
+
+
+def valid_name(name):
+    return 0 < len(name) <= 80
+
+
 def can_edit_nomination(n):
     return g.is_admin or (g.member is not None and n['nominator_id'] == g.member['id'])
 
@@ -76,23 +83,22 @@ def index():
     n_noms = len(voting.active_nominations(conn, cfg().club_id))
     book = state['current_book']
     can_edit = can_edit_assignment(book)
+    # The leader dropdown: admins pick anyone; other members can only pick themself.
+    members, selected_leader = [], None
     if can_edit and g.is_admin:
         members = conn.execute('SELECT id, name FROM members WHERE club_id = ? ORDER BY name COLLATE NOCASE',
                                (cfg().club_id,)).fetchall()
+        selected_leader = book['facilitator_id'] or book['nominator_id']
     elif can_edit:
-        members = [g.member]
-    else:
-        members = []
+        members, selected_leader = [g.member], g.member['id']
     countdown_options = [(n, state['today'] + timedelta(days=n)) for n in schedule.COUNTDOWN_DAYS]
-    assignment_meeting = schedule.first_open_after(state['today'], cfg().meeting_anchor,
-                                                   schedule.skipped_dates(conn, cfg().club_id))
     return render_template('index.html', s=state, leader=leader, n_noms=n_noms,
-                           countdown_options=countdown_options, assignment_meeting=assignment_meeting,
+                           countdown_options=countdown_options,
+                           assignment_meeting=schedule.next_meeting(conn, cfg(), state['now']),
                            default_days=schedule.DEFAULT_COUNTDOWN_DAYS,
                            can_edit_assignment=can_edit, members=members,
                            facilitator=counting.facilitator(conn, book)[1] if book else None,
-                           facilitator_id=((book['facilitator_id'] or book['nominator_id']) if g.is_admin
-                                           else g.member['id'] if g.member else None) if book else None)
+                           facilitator_id=selected_leader)
 
 
 @bp.route('/countdown', methods=['POST'])
@@ -125,7 +131,7 @@ def start_countdown(conn, c, now, count_on):
             return False
         conn.execute('UPDATE rounds SET countdown_at = ?, countdown_by = ?, count_on = ?, '
                      'cycle = cycle + 1 WHERE id = ?',
-                     (counting._now_iso(now), g.member['id'], count_on.isoformat(), rnd['id']))
+                     (schedule.iso_utc(now), g.member['id'], count_on.isoformat(), rnd['id']))
     # Post the announcement now rather than at the next cron run. If cron is
     # running right now, it (or the run after it) posts it instead.
     with cron.lock(c) as held:
@@ -154,8 +160,7 @@ def reading_assignment():
     conn = get_db()
     c = cfg()
     now = schedule.utcnow()
-    meeting = schedule.first_open_after(schedule.local_today(now, c), c.meeting_anchor,
-                                        schedule.skipped_dates(conn, c.club_id))
+    meeting = schedule.next_meeting(conn, c, now)
     _, book = counting.current_book(conn, c.club_id)
     if not can_edit_assignment(book):
         abort(403)
@@ -166,9 +171,7 @@ def reading_assignment():
     if g.is_admin and picked.isdigit() and conn.execute('SELECT 1 FROM members WHERE id = ? AND club_id = ?',
                                          (int(picked), c.club_id)).fetchone():
         facilitator_id = int(picked)
-    leader = conn.execute('SELECT name FROM members WHERE id = ?', (facilitator_id,)).fetchone() \
-        if facilitator_id else None
-    leader_name = leader['name'] if leader else book['nominator_name']
+    _, leader_name = counting.facilitator(conn, book, facilitator_id)
     content = messages.truncate(messages.ASSIGNMENT.format(
         title=messages.escape_md(book['title']), meeting_date=schedule.fmt_date(meeting),
         facilitator=messages.escape_md(leader_name or 'TBD'), assignment=messages.escape_md(text)))
@@ -177,7 +180,7 @@ def reading_assignment():
     with db.transaction(conn):
         conn.execute('UPDATE previous_books SET reading_assignment = ?, reading_assignment_set_at = ?, '
                      'facilitator_id = ? WHERE id = ?',
-                     (text or None, schedule.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ') if text else None,
+                     (text or None, schedule.iso_utc(now) if text else None,
                       facilitator_id, book['id']))
         if text and c.discord_planning_webhook_url:
             # Claim the post inside the transaction so a double click can't post twice.
@@ -264,12 +267,9 @@ def nominate_post():
         return resp
     with db.transaction(conn):
         conn.execute(
-            """INSERT INTO nominations (club_id, title, author, first_published_year, page_count,
-               goodreads_url, goodreads_rating, goodreads_review_count, nominator_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (cfg().club_id, values['title'], values['author'], values['first_published_year'],
-             values['page_count'], values['goodreads_url'], values['goodreads_rating'],
-             values['goodreads_review_count'], g.member['id']))
+            f"INSERT INTO nominations (club_id, nominator_id, {', '.join(nominations.FIELDS)}) "
+            f"VALUES (?, ?{', ?' * len(nominations.FIELDS)})",
+            (cfg().club_id, g.member['id'], *(values[f] for f in nominations.FIELDS)))
     flash(f"Nominated “{values['title']}”. Consider pitching it in #nominations!", 'success')
     return redirect(url_for('views.nominations_list'))
 
@@ -302,12 +302,9 @@ def nomination_edit(nid):
         return resp
     with db.transaction(conn):
         conn.execute(
-            """UPDATE nominations SET title = ?, author = ?, first_published_year = ?,
-               page_count = ?, goodreads_url = ?, goodreads_rating = ?, goodreads_review_count = ?
-               WHERE id = ? AND status = 'active'""",
-            (values['title'], values['author'], values['first_published_year'],
-             values['page_count'], values['goodreads_url'], values['goodreads_rating'],
-             values['goodreads_review_count'], nid))
+            f"UPDATE nominations SET {', '.join(f + ' = ?' for f in nominations.FIELDS)} "
+            "WHERE id = ? AND status = 'active'",
+            (*(values[f] for f in nominations.FIELDS), nid))
     flash('Nomination updated.', 'success')
     return redirect(url_for('views.nominations_list'))
 
@@ -362,6 +359,11 @@ def _flatten(groups):
     return [nid for g_ in groups for nid in g_]
 
 
+def _ranked_ids(ranking_json, active_ids):
+    """The current nominations on a stored ballot, best first, ties flattened."""
+    return _flatten(voting.sanitize(voting.load_ranking(ranking_json), active_ids))
+
+
 def _vote_context(conn, target, override_order=None, error=None):
     c = cfg()
     state = club_state(conn)
@@ -388,13 +390,13 @@ def _vote_context(conn, target, override_order=None, error=None):
                WHERE r.club_id = ? AND r.number = ? AND b.member_id = ?""",
             (c.club_id, rnd['number'] - 1, target['id'])).fetchone()
         if prev is not None:
-            copy_ids = _flatten(voting.sanitize(voting.load_ranking(prev['ranking_json']), active_ids))
+            copy_ids = _ranked_ids(prev['ranking_json'], active_ids)
         ever = set()
         for b in conn.execute('SELECT ranking_json FROM ballots WHERE member_id = ? AND round_id != ?',
                               (target['id'], rnd['id'])):
-            ever.update(_flatten(voting.sanitize(voting.load_ranking(b['ranking_json']), active_ids)))
+            ever.update(_ranked_ids(b['ranking_json'], active_ids))
         if my is not None:
-            ever.update(_flatten(voting.sanitize(voting.load_ranking(my['ranking_json']), active_ids)))
+            ever.update(_ranked_ids(my['ranking_json'], active_ids))
         new_ids = [i for i in active_ids if i not in ever]
     unranked = [i for i in active_ids if i not in ranked]
 
@@ -527,7 +529,6 @@ def claim():
         return redirect(url_for('auth.login'))
     if g.member is not None:
         return redirect(url_for('views.index'))
-    from flask import session
     conn = get_db()
     if request.method == 'POST':
         choice = request.form.get('member')
@@ -567,9 +568,8 @@ def profile():
     conn = get_db()
     if request.method == 'POST':
         name = (request.form.get('name') or '').strip()
-        if not name or len(name) > 80:
-            return render_template('profile.html', error='Enter a name (up to 80 characters).',
-                                   name=name), 422
+        if not valid_name(name):
+            return render_template('profile.html', error=NAME_ERROR, name=name), 422
         with db.transaction(conn):
             conn.execute('UPDATE members SET name = ? WHERE id = ?', (name, g.member['id']))
         flash('Name updated.', 'success')
@@ -581,7 +581,6 @@ def profile():
 def setup_check():
     """Installation checks. Open to anyone until an admin has logged in and
     claimed a name (so it works before login is set up); admins only after."""
-    from . import setup_check as sc
     c = cfg()
     conn = get_db()
     admin_claimed = any(r['discord_id'] in c.admin_discord_ids for r in conn.execute(
@@ -606,9 +605,12 @@ def setup_check():
 @bp.app_errorhandler(502)
 @bp.app_errorhandler(503)
 def http_error(e):
-    titles = {400: 'Bad request', 403: 'Not allowed', 404: 'Not found',
-              502: 'Discord problem', 503: 'Not configured'}
-    msg = e.description if e.code in (400, 502, 503) else {
-        403: "You don't have permission to do that.",
-        404: "That page doesn't exist (or that item was removed)."}[e.code]
-    return render_template('error.html', title=titles[e.code], message=msg), e.code
+    # code: (title, fixed message, or None to show the error's own description)
+    title, message = {
+        400: ('Bad request', None),
+        403: ('Not allowed', "You don't have permission to do that."),
+        404: ('Not found', "That page doesn't exist (or that item was removed)."),
+        502: ('Discord problem', None),
+        503: ('Not configured', None),
+    }[e.code]
+    return render_template('error.html', title=title, message=message or e.description), e.code

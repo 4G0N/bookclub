@@ -48,6 +48,11 @@ def parse_utc(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
 
 
+def iso_utc(dt):
+    """The stored '...Z' form of an aware datetime (inverse of parse_utc)."""
+    return dt.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
 def at_post_time(d, cfg):
     """Aware datetime for POST_TIME on local date d (DST-aware)."""
     return datetime.combine(d, cfg.post_time, tzinfo=cfg.timezone)
@@ -99,6 +104,17 @@ def current_round(conn, club_id):
         (club_id,)).fetchone()
 
 
+def last_counted_round(conn, club_id):
+    return conn.execute(
+        "SELECT * FROM rounds WHERE club_id = ? AND status = 'counted' ORDER BY number DESC LIMIT 1",
+        (club_id,)).fetchone()
+
+
+def next_meeting(conn, cfg, now):
+    """The first meeting date after today that isn't skipped."""
+    return first_open_after(local_today(now, cfg), cfg.meeting_anchor, skipped_dates(conn, cfg.club_id))
+
+
 def countdown_time(rnd):
     """When "Start the countdown" was pressed for this round, or None."""
     return parse_utc(rnd['countdown_at']) if rnd and rnd['countdown_at'] else None
@@ -148,12 +164,9 @@ def schedule_table(conn, cfg, now):
                 status, row = step_status(conn, rnd['id'], rnd['cycle'], step)
                 out.append({'step': step, 'due': due, 'status': status,
                             'row': row, 'round_number': rnd['number']})
-    last = conn.execute(
-        "SELECT * FROM rounds WHERE club_id = ? AND status = 'counted' ORDER BY number DESC LIMIT 1",
-        (cfg.club_id,)).fetchone()
+    last = last_counted_round(conn, cfg.club_id)
     if cfg.discord_planning_webhook_url:
-        today = local_today(now, cfg)
-        meeting = first_open_after(today, cfg.meeting_anchor, skipped_dates(conn, cfg.club_id))
+        meeting = next_meeting(conn, cfg, now)
         row = conn.execute('SELECT * FROM meeting_reminders WHERE club_id = ? AND meeting_date = ?',
                            (cfg.club_id, meeting.isoformat())).fetchone()
         status = {'sent': 'sent', 'failed': 'failed (will retry)', 'sending': 'sending'}.get(

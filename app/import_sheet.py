@@ -131,12 +131,12 @@ def run_import(conn, cfg, votes_path, previous_path, current_book=None,
 
         round_id = conn.execute(
             'INSERT INTO rounds (club_id, number, countdown_at, count_on, cycle) VALUES (?, 1, ?, ?, 1)',
-            (club_id, countdown_at.strftime('%Y-%m-%dT%H:%M:%SZ'), count_date.isoformat())).lastrowid
+            (club_id, schedule.iso_utc(countdown_at), count_date.isoformat())).lastrowid
         for step in IMPORTED_STEPS:
             conn.execute(
                 "INSERT INTO step_log (club_id, round_id, cycle, step, t_date, status, sent_at, note) "
                 "VALUES (?, ?, 1, ?, ?, 'sent', ?, 'imported from sheet')",
-                (club_id, round_id, step, count_date.isoformat(), now.strftime('%Y-%m-%dT%H:%M:%SZ')))
+                (club_id, round_id, step, count_date.isoformat(), schedule.iso_utc(now)))
 
         imported, invalid = [], []
         active = set(code_to_id.values())

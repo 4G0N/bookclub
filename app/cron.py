@@ -13,9 +13,10 @@ import sys
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 
-from . import counting, db, messages, schedule, voting, webhook
+from . import counting, db, messages, schedule, webhook
 from .config import Config
 from .messages import escape_md, mention
+from .setup_check import record
 
 log = logging.getLogger('app.cron')
 
@@ -25,7 +26,7 @@ def _log_row(conn, cfg, round_id, cycle, step, t_date, status, *, message=None, 
         """INSERT INTO step_log (club_id, round_id, cycle, step, t_date, status, sent_at, message,
            mentions_json, note, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (cfg.club_id, round_id, cycle, step, t_date.isoformat() if t_date else None, status,
-         counting._now_iso(now) if (now and status == 'sent') else None, message,
+         schedule.iso_utc(now) if (now and status == 'sent') else None, message,
          json.dumps(mentions) if mentions is not None else None, note, error))
 
 
@@ -134,8 +135,7 @@ def handle_steps(conn, cfg, now):
 
 
 def handle_nudge(conn, cfg, now):
-    last = conn.execute("SELECT * FROM rounds WHERE club_id = ? AND status = 'counted' "
-                        "ORDER BY number DESC LIMIT 1", (cfg.club_id,)).fetchone()
+    last = schedule.last_counted_round(conn, cfg.club_id)
     if last is None or not last['nudge_due_at'] or not last['previous_book_id']:
         return
     if now < datetime.fromisoformat(last['nudge_due_at']):
@@ -164,8 +164,7 @@ def handle_meeting_reminder(conn, cfg, now):
     if not cfg.discord_planning_webhook_url:
         return
     today = schedule.local_today(now, cfg)
-    skipped = schedule.skipped_dates(conn, cfg.club_id)
-    meeting = schedule.first_open_after(today, cfg.meeting_anchor, skipped)
+    meeting = schedule.next_meeting(conn, cfg, now)
     if (meeting - today).days != 1 or now < schedule.at_post_time(today, cfg):
         return
     _, book = counting.current_book(conn, cfg.club_id)
@@ -182,12 +181,13 @@ def handle_meeting_reminder(conn, cfg, now):
         return
 
     # An assignment counts for this meeting if it was saved on or after the previous one.
+    skipped = schedule.skipped_dates(conn, cfg.club_id)
     previous = meeting - timedelta(days=schedule.GRID_DAYS)
     while previous in skipped:
         previous -= timedelta(days=schedule.GRID_DAYS)
     set_at = book['reading_assignment_set_at']
-    current = bool(book['reading_assignment'] and set_at and schedule.local_today(
-        datetime.fromisoformat(set_at.replace('Z', '+00:00')), cfg) >= previous)
+    current = bool(book['reading_assignment'] and set_at
+                   and schedule.local_today(schedule.parse_utc(set_at), cfg) >= previous)
     discord_id, name = counting.facilitator(conn, book)
     who = mention(discord_id, name)
     if current:
@@ -208,7 +208,7 @@ def handle_meeting_reminder(conn, cfg, now):
     with db.transaction(conn):
         conn.execute("UPDATE meeting_reminders SET status = 'sent', message = ?, error = NULL, "
                      "sent_at = ? WHERE club_id = ? AND meeting_date = ?",
-                     (content, counting._now_iso(now), *key))
+                     (content, schedule.iso_utc(now), *key))
     log.info('posted meeting reminder for %s', meeting)
 
 
@@ -246,7 +246,6 @@ def main():
         db.init_schema(conn)
         db.ensure_club(conn, cfg.club_id, cfg.club_name)
         run(conn, cfg)
-        from .setup_check import record
         record(conn, 'last_cron_run')
     return 0
 
